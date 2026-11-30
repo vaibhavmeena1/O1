@@ -12,8 +12,10 @@ Pi's own stream is kept beside it as `<...>.pi.jsonl` for evidence.
 
 Parity with the Claude invocation, piece by piece:
 - built-in tools: `--tools` with the Pi spellings of spec.builtin_tools (no bash, no web);
-- context layer: fleetlens registered for this one session by pi_ext/rfc-tools.js, its read-only tools
-  granted by name (same `mcp__fleetlens__*` names the prompts use);
+- context layer: mind1 by default (AGENT.AXON.CONTEXT): Axon serves it in every session through the
+  gateway's `litellm` MCP server, behind codemode, as `mcp__litellm__mind1_*`; its read-only tools are granted
+  by name and the prompt says how to call them. With CONTEXT `fleetlens`, fleetlens is registered for this
+  one session by pi_ext/rfc-tools.js instead (the `mcp__fleetlens__*` names the prompts use);
 - the Investigate hook: the SAME hook.py, run by rfc-tools.js on tool_call (write allow-list) and tool_result
   (citation check + call budget, appended to the result the model reads);
 - containment: pi_ext/harness-guard.js → `python -m harness.policy` (writes confined to the run dir);
@@ -135,7 +137,8 @@ def apply_engine_args(engine: str | None, stage_items: list[str] | None) -> None
 
 def settings(cfg) -> dict:
     """AGENT.AXON from config: BIN, PROVIDER, MODELS (tier/id -> gateway id), THRESHOLD_COMPACTION,
-    ATLASSIAN_SERVER (the name of the Atlassian MCP server in Axon's mcp.json)."""
+    ATLASSIAN_SERVER (the name of the Atlassian MCP server in Axon's mcp.json), CONTEXT (the context layer the
+    agents use: `mind1`, which Axon serves itself, or `fleetlens` from MCP.mcpServers.fleetlens)."""
     s = (cfg.get("AGENT.AXON", {}) if cfg else {}) or {}
     return {
         "bin": str(s.get("BIN") or os.environ.get("AXON_BIN") or "axon"),
@@ -144,6 +147,7 @@ def settings(cfg) -> dict:
         "threshold_compaction": bool(s.get("THRESHOLD_COMPACTION", False)),
         "atlassian_server": str(s.get("ATLASSIAN_SERVER") or "atlassian"),
         "reconnects": int(s.get("RECONNECTS", 2)),
+        "context": str(s.get("CONTEXT") or "mind1").strip().lower(),
     }
 
 
@@ -310,6 +314,33 @@ CODEMODE_NOTE = (
 )
 
 
+#: mind1, fleetlens's new name: Axon serves it in every session through its gateway's `litellm` MCP server,
+#: with codemode exposure, as `mcp__litellm__mind1_<tool>` — the same tools as fleetlens (verified 2026-11-27,
+#: Axon 1.1.0: 15 tools, the names in READONLY_TOOLS["fleetlens"] with `mind1_` in front).
+MIND1_SERVER = "litellm"
+MIND1_TOOL_PREFIX = "mind1_"
+CONTEXT_LAYERS = ("mind1", "fleetlens")
+
+MIND1_NOTE = (
+    "\n\nHow to call the context layer: it is mind1 here (fleetlens's new name: the same tools and arguments). "
+    "Wherever the text above says fleetlens, it means mind1: each tool named `mcp__fleetlens__<tool>` (or just "
+    "`<tool>`) is reached as `tools.mcp__litellm__mind1_<tool>` from a "
+    "short script in the `codemode` tool, not called by name — for example "
+    "`await tools.mcp__litellm__mind1_get_callers({...})`. `return` only what you need from the results; several "
+    "calls may go in one script. There is no `mcp__fleetlens__*` tool in this session."
+)
+
+
+def context_tool_name(access: dict, tool: str) -> str:
+    """The name the agent's session knows a context-layer tool by: `mcp__litellm__mind1_<tool>` on mind1,
+    `mcp__fleetlens__<tool>` otherwise."""
+    if access.get("source") == "mind1":
+        return f"mcp__{MIND1_SERVER}__{MIND1_TOOL_PREFIX}{tool}"
+    from .scope.context import SERVER
+
+    return f"mcp__{SERVER}__{tool}"
+
+
 def _user_mcp_entry(server: str) -> dict | None:
     """The operator's own `server` entry in Axon's user-level mcp.json, or None. Read-only: never written."""
     path = axon_agent_dir() / "mcp.json"
@@ -361,14 +392,16 @@ def _tool_exposures(entry: dict, tools) -> dict[str, str]:
 
 
 def context_access(cfg) -> dict:
-    """How the stage's agents will reach the context layer (fleetlens) on Axon, before one is started.
+    """How the stage's agents will reach the context layer on Axon, before one is started.
 
+    With AGENT.AXON.CONTEXT `mind1` (the default) that is Axon's own `litellm` server, through codemode:
+    source `mind1`. With `fleetlens`:
     O1 registers fleetlens for each session with `direct` exposure (rfc-tools.js), but Pi lets a
     file-configured server of the same name win over an extension's registration (mcp.md "Register MCP
     servers from extensions"). So an operator who added fleetlens to Axon for their own use gets THEIR entry,
     with its exposure — `codemode` when unset — and its URL and token (issue #16).
 
-    → {mode: "direct" | "codemode" | "off", source: "o1" | "axon", tools, spec, unverified, note}. `tools` are
+    → {mode: "direct" | "codemode" | "off", source: "o1" | "axon" | "mind1", tools, spec, unverified, note}. `tools` are
     the read tools the agent can reach (those the entry does not hide) — the only ones to grant. `spec` is the
     server the agent will talk to, for the health check; None with `unverified` saying why when Python cannot
     know its headers (or it is not an HTTP server).
@@ -376,6 +409,14 @@ def context_access(cfg) -> dict:
     from .investigate.agent import CONTEXT_TOOLS
     from .scope.context import SERVER, spec_of
 
+    layer = settings(cfg)["context"]
+    if layer == "mind1":
+        # Axon's own server: nothing to register, nothing in config.json, no fallback to fleetlens
+        return {"mode": "codemode", "source": "mind1", "tools": list(CONTEXT_TOOLS), "spec": None, "unverified": "",
+                "note": f"mind1 through codemode (Axon's {MIND1_SERVER} server)"}
+    if layer != "fleetlens":
+        return {"mode": "off", "source": "o1", "tools": [], "spec": None, "unverified": "",
+                "note": f"AGENT.AXON.CONTEXT is {layer!r} — use one of {', '.join(CONTEXT_LAYERS)}"}
     o1 = spec_of(cfg)
     entry = _user_mcp_entry(SERVER)
     where = str(axon_agent_dir() / "mcp.json")
@@ -406,23 +447,115 @@ def context_access(cfg) -> dict:
     return {**base, "mode": mode, "tools": list(shown), "note": f"{how} (your {where} entry{some})"}
 
 
-def context_health(cfg, health=None, spec_of=None, *, strict: bool = False) -> tuple[bool, str]:
+def context_health(cfg, health=None, spec_of=None, *, strict: bool = False, probe=None) -> tuple[bool, str]:
     """The Scope/doctor health check on Axon: the server the agents will ACTUALLY talk to (the operator's own
     entry when it wins over O1's), plus whether they can reach its tools at all, in one line.
 
     When Python cannot know that entry's headers it never checks O1's server in its place (that would vouch
     for a server the agents do not use). `strict` (doctor) reports it as a problem to look at; Scope goes on,
-    saying it is not verified — the discovery agent's zero-lookup check still catches a layer that is down."""
+    saying it is not verified — the discovery agent's zero-lookup check still catches a layer that is down.
+    mind1 is checked through Axon itself (`mind1_probe`): Python cannot reach the gateway's server."""
     if health is None or spec_of is None:
         from .scope.context import health, spec_of
     access = context_access(cfg)
     if access["mode"] == "off":
         return False, access["note"]
+    if access["source"] == "mind1":
+        ok, why = (probe or mind1_probe)(cfg)
+        return ok, f"{why} · agent access: {access['note']}" if ok else why
     if access["spec"] is None:
         why = f"your Axon entry for fleetlens could not be checked: {access['unverified']}"
         return (False, why) if strict else (True, f"not verified ({why}) · agent access: {access['note']}")
     ok, why = health(access["spec"])
     return ok, f"{why} · agent access: {access['note'] or 'direct'}" if ok else why
+
+
+MIND1_PROBE_TOOL = f"mcp__{MIND1_SERVER}__{MIND1_TOOL_PREFIX}get_index_info"
+MIND1_PROBE_PROMPT = ("Call the `codemode` tool exactly once with exactly this script, then reply with the one word "
+                      f"done.\n\nreturn JSON.stringify(await tools.{MIND1_PROBE_TOOL}({{}}));")
+MIND1_PROBE_TIMEOUT_S = 120
+
+
+def mind1_probe(cfg, *, timeout_s: int = MIND1_PROBE_TIMEOUT_S, run=None) -> tuple[bool, str]:
+    """Whether Axon's sessions can really use mind1: one throwaway headless session (hermetic, the cheapest
+    gateway model, only `codemode` and `mind1_get_index_info` granted, its own temporary session folder) that
+    calls get_index_info from a script. Python cannot call the gateway's server itself: Axon's relay holds the
+    sign-in. → (True, "ok · mind1 0.3.1 · 199 services · index built …") or (False, why)."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    s = settings(cfg)
+    tmp = Path(tempfile.mkdtemp(prefix="rfc-mind1-probe-"))
+    argv = [s["bin"], "pi", "--mode", "json", "-p", *HERMETIC_FLAGS]
+    if s["provider"]:
+        argv += ["--provider", s["provider"]]
+    model = gateway_model("haiku", cfg)
+    if model:
+        argv += ["--model", model]
+    argv += ["--tools", f"codemode,{MIND1_PROBE_TOOL}", "--session-dir", str(tmp), "--name", "rfc-agent.mind1-probe"]
+    _assert_known_flags(argv[1:])
+    env = {k: v for k, v in os.environ.items() if k not in ("PI_OFFLINE", "PI_CODING_AGENT_DIR")}
+    try:
+        p = (run or subprocess.run)(argv, input=MIND1_PROBE_PROMPT, capture_output=True, text=True,
+                                    timeout=timeout_s, cwd=tmp, env=env)
+    except FileNotFoundError:
+        return False, f"`{s['bin']}` not found — install Axon or set AGENT.AXON.BIN"
+    except subprocess.TimeoutExpired:
+        return False, f"the mind1 probe session did not finish in {timeout_s}s (gateway slow or down?)"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return _mind1_probe_verdict(p.stdout or "", p.stderr or "", p.returncode)
+
+
+def _mind1_probe_verdict(stdout: str, stderr: str, code: int) -> tuple[bool, str]:
+    script_out, ran, result, failed = "", False, None, False
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict) or ev.get("type") not in ("tool_execution_start", "tool_execution_end"):
+            continue
+        name = ev.get("toolName")
+        if name == MIND1_PROBE_TOOL:
+            ran = True
+            if ev["type"] == "tool_execution_end":
+                res = ev.get("result")
+                result = _text_of(res.get("content") if isinstance(res, dict) else res)
+                failed = bool(ev.get("isError"))
+        elif name == "codemode" and ev["type"] == "tool_execution_end":
+            res = ev.get("result")
+            script_out = _text_of(res.get("content") if isinstance(res, dict) else res)
+    if not ran:
+        if script_out:
+            return False, (f"Axon's sessions have no mind1 tools: the script could not call {MIND1_PROBE_TOOL} "
+                           f"({' '.join(script_out.split())[:200]}) — check `axon --version` and the gateway, or "
+                           f"set AGENT.AXON.CONTEXT to fleetlens")
+        tail = " ".join((stderr or "").split())[-200:]
+        return False, (f"the mind1 probe session never called its tool (exit {code}"
+                       f"{': ' + tail if tail else ''}) — run `axon doctor`, then try again")
+    if result is None:
+        return False, f"{MIND1_PROBE_TOOL} started but never returned"
+    if failed:
+        return False, f"mind1 get_index_info failed: {' '.join(result.split())[:200]}"
+    info: dict = {}
+    m = re.search(r"\{.*\}", result, re.DOTALL)
+    if m:
+        try:
+            info = json.loads(m.group(0))
+        except ValueError:
+            info = {}
+    if not isinstance(info, dict) or str(info.get("status") or "").lower() != "ok":
+        return False, f"mind1 get_index_info did not report status ok: {' '.join(result.split())[:200]}"
+    bits = ["ok"]
+    if info.get("mind1_version"):
+        bits.append(f"mind1 {info['mind1_version']}")
+    if info.get("services") is not None:
+        bits.append(f"{info['services']} services")
+    if info.get("indexed_at"):
+        bits.append(f"index built {str(info['indexed_at'])[:16]}")
+    return True, " · ".join(bits)
 
 
 # ---- one agent ---------------------------------------------------------------------------------------
@@ -540,18 +673,21 @@ def _run_once(spec, prompt: str, run_dir: Path, cfg, *, resume: str | None = Non
 
     from .scope.context import spec_of
 
-    mcp_spec = spec_of(cfg) if spec.use_context else None
-    access = context_access(cfg) if spec.use_context else {"mode": "off"}
-    reachable = access["mode"] in ("direct", "codemode") and (mcp_spec or access["source"] == "axon")
+    access = context_access(cfg) if spec.use_context else {"mode": "off", "source": "o1"}
+    mind1 = access.get("source") == "mind1"
+    # mind1 is Axon's own server: O1 registers nothing for it (fleetlens is registered only on that layer)
+    mcp_spec = spec_of(cfg) if spec.use_context and not mind1 else None
+    reachable = access["mode"] in ("direct", "codemode") and bool(mcp_spec or access["source"] in ("axon", "mind1"))
     # only the tools the entry in effect shows: a tool it hides is not the agent's to call
-    granted = [f"mcp__{ag.SERVER}__{t}" for t in access.get("tools") or []] if reachable else []
+    granted = [context_tool_name(access, t) for t in access.get("tools") or []] if reachable else []
     if reachable and access["mode"] == "codemode":
-        # the operator's own entry hides the tools behind codemode: grant the script runner too. `--tools`
-        # still bounds it — a script can call only the tools listed there (measured: anything else "does
-        # not exist"), and every call it makes passes the guard and the hooks with a parentToolCallId.
+        # the tools sit behind codemode (mind1 always; fleetlens when the operator's own entry says so): grant
+        # the script runner too. `--tools` still bounds it — a script can call only the tools listed there
+        # (measured again for mind1 2026-11-27: an unlisted tool never starts), and every call it makes passes
+        # the guard and the hooks with a parentToolCallId.
         granted.append("codemode")
         if not resume:  # a resumed session already has it
-            prompt = prompt + CODEMODE_NOTE.format(server=ag.SERVER)
+            prompt = prompt + (MIND1_NOTE if mind1 else CODEMODE_NOTE.format(server=ag.SERVER))
     tools_cfg = write_tools_config(
         logs / f"{base}.rfc-tools.json",
         mcp={ag.SERVER: mcp_spec} if mcp_spec else {},
@@ -572,7 +708,8 @@ def _run_once(spec, prompt: str, run_dir: Path, cfg, *, resume: str | None = Non
                     })
 
     trace = observe.agent_started(spec.label, stage=stage, step=trace_step or attempt, model=model, prompt=prompt)
-    shim = PiToClaude(session_id=session_id, model=model, cwd=run_dir, mcp=[ag.SERVER] if mcp_spec else [])
+    servers = [MIND1_SERVER] if mind1 and reachable else [ag.SERVER] if mcp_spec else []
+    shim = PiToClaude(session_id=session_id, model=model, cwd=run_dir, mcp=servers)
     try:
         _run_proc(argv, prompt, run_dir, env, spec, stream_path, res, shim, session_dir, on_event, trace,
                   fresh=resume_file is None)
@@ -745,7 +882,7 @@ def doctor(cfg, *, atlassian: bool = True) -> list[str]:
                                 f"set config AGENT.AXON.MODELS to one of those")
     ok, why = context_health(cfg, health, spec_of, strict=True)
     if not ok:
-        problems.append(f"fleetlens (the context layer): {why}")
+        problems.append(f"{s['context']} (the context layer): {why}")
     if atlassian:
         from .scope.atlassian_axon import AxonConnectorSession
 

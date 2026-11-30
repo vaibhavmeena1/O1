@@ -364,6 +364,36 @@ the earlier run scoped; the other two (`unified-admin-app`, `dexter`) it listed 
 **Not done.** `deferred` gets the codemode route, not `tool_search`. Mind1 through the LiteLLM gateway (issue
 #24) is the same mechanism with another server and tool names; not built here.
 
+## D-27 On Axon the context layer is mind1, served by Axon itself
+
+**Problem.** fleetlens has a new name, mind1, and Axon now serves it in every session through its gateway's
+`litellm` MCP server, behind codemode, as `mcp__litellm__mind1_<tool>`. The Axon agents still registered fleetlens
+from `config.json`, which needs a URL, a token and the VPN, and is the older server.
+
+**Decision.**
+- `AGENT.AXON.CONTEXT` picks the layer: `mind1` (default) or `fleetlens` (everything in D-26, unchanged). No
+  automatic fallback from one to the other.
+- On mind1, `context_access()` returns `codemode` / source `mind1`. The stage gets `codemode` plus the 15
+  `mcp__litellm__mind1_*` read tools in `--tools` and `granted_tools` (the same read-only list as fleetlens:
+  mind1's tools are fleetlens's names with `mind1_` in front), O1 registers no server, and the prompt gets
+  `MIND1_NOTE`: what the prompts call `mcp__fleetlens__<tool>` is `tools.mcp__litellm__mind1_<tool>`. The stage
+  prompts are not rewritten.
+- `mcp_tools.context_tool()` knows both names, so the discovery check and `run_metrics` count mind1 calls.
+- Python cannot reach the gateway's server (Axon's relay holds the sign-in), so `context_health()` on mind1 runs
+  `mind1_probe()`: one hermetic headless session, the cheapest gateway model, only `codemode` and
+  `mind1_get_index_info` granted, which calls get_index_info from a script. About 8 s.
+- Investigate's index-age note (`repo_info.index_info`) still calls fleetlens from Python when it is configured,
+  and says "unknown" when it is not.
+
+**Verified (2026-11-27, Axon 1.1.0).** A hermetic headless session listed 15 `mcp__litellm__mind1_*` tools and no
+fleetlens. With `--tools codemode,mcp__litellm__mind1_get_index_info`, a script's call to the unlisted
+`list_services` never started. `axon_agent doctor`: `axon: READY`; health `ok · mind1 0.3.1 · 199 services`. A real
+agent through `axon_agent.run` (guard and hooks on), prompted with the `mcp__fleetlens__*` wording, called
+`mind1_get_index_info`, `mind1_find_symbol` and `mind1_get_callers` through codemode: 3 successful lookups, 0 guard
+denials, $0.04.
+
+**Not done.** The testing workflow's code-context option (`testing.agent_code_context`) still uses fleetlens.
+
 ## Live verification (2026-10-28, Axon 0.2.6 / Pi 1.4.0)
 
 All runs used copies of the finished Claude run `prd-5672665111` (Upload Report optimisation), with Langfuse off.

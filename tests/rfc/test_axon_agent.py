@@ -287,7 +287,7 @@ def test_agent_run_on_axon_end_to_end(tmp_path, monkeypatch):
     exe = _fake(tmp_path, monkeypatch)
     run = tmp_path / "run"
     run.mkdir()
-    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe)},
+    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe), "CONTEXT": "fleetlens"},
                  "MCP": {"mcpServers": {"fleetlens": FLEETLENS}}})
     ticks: list[tuple] = []
     res = ag.run(_spec(), "the prompt", run, cfg, on_event=lambda *a: ticks.append(a), stage="draft", step="write")
@@ -509,7 +509,8 @@ def _axon_home(tmp_path, monkeypatch, entry: dict | None) -> Path:
     return home
 
 
-_O1 = Cfg(**{"MCP": {"mcpServers": {"fleetlens": FLEETLENS}}})
+_FL = {"AGENT.AXON": {"CONTEXT": "fleetlens"}}  # the fleetlens route; mind1 is the default on Axon
+_O1 = Cfg(**_FL, **{"MCP": {"mcpServers": {"fleetlens": FLEETLENS}}})
 _THEIRS = {"url": "https://theirs.example/mcp", "headers": {"Authorization": "Bearer theirs"}}
 
 
@@ -517,7 +518,7 @@ def test_without_an_axon_entry_o1s_own_registration_is_used_direct(tmp_path, mon
     _axon_home(tmp_path, monkeypatch, None)
     a = ax.context_access(_O1)
     assert a["mode"] == "direct" and a["source"] == "o1" and a["spec"] == FLEETLENS
-    assert ax.context_access(Cfg())["mode"] == "off"  # nothing configured anywhere
+    assert ax.context_access(Cfg(**_FL))["mode"] == "off"  # nothing configured anywhere
 
 
 @pytest.mark.parametrize("extra, mode", [
@@ -580,7 +581,7 @@ def test_a_codemode_entry_grants_the_script_runner_and_says_how(tmp_path, monkey
     exe = _fake(tmp_path, monkeypatch)
     run = tmp_path / "run"
     run.mkdir()
-    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe)},
+    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe), "CONTEXT": "fleetlens"},
                  "MCP": {"mcpServers": {"fleetlens": FLEETLENS}}})
     res = ag.run(_spec(), "the prompt", run, cfg, stage="scope", step="run")
     assert res.ok, res.error
@@ -597,7 +598,7 @@ def test_a_direct_setup_is_unchanged(tmp_path, monkeypatch):
     exe = _fake(tmp_path, monkeypatch)
     run = tmp_path / "run"
     run.mkdir()
-    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe)},
+    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe), "CONTEXT": "fleetlens"},
                  "MCP": {"mcpServers": {"fleetlens": FLEETLENS}}})
     assert ag.run(_spec(), "the prompt", run, cfg, stage="scope", step="run").ok
     dumped = json.loads((tmp_path / "argv.json").read_text())
@@ -628,7 +629,7 @@ def test_the_grant_follows_the_exposed_tools(tmp_path, monkeypatch):
     exe = _fake(tmp_path, monkeypatch)
     run = tmp_path / "run"
     run.mkdir()
-    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe)},
+    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe), "CONTEXT": "fleetlens"},
                  "MCP": {"mcpServers": {"fleetlens": FLEETLENS}}})
     ag.run(_spec(), "the prompt", run, cfg, stage="scope", step="run")
     dumped = json.loads((tmp_path / "argv.json").read_text())
@@ -643,7 +644,7 @@ def test_an_unusable_entry_grants_no_context_tools(tmp_path, monkeypatch):
     exe = _fake(tmp_path, monkeypatch)
     run = tmp_path / "run"
     run.mkdir()
-    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe)},
+    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe), "CONTEXT": "fleetlens"},
                  "MCP": {"mcpServers": {"fleetlens": FLEETLENS}}})
     ag.run(_spec(), "the prompt", run, cfg, stage="scope", step="run")
     dumped = json.loads((tmp_path / "argv.json").read_text())
@@ -683,3 +684,145 @@ def test_run_metrics_and_discovery_count_calls_made_from_a_script(tmp_path):
     text = stream.read_text()
     assert text.count('"mcp__fleetlens__') == 2
     assert run_metrics.CONTEXT_SERVER == "fleetlens"
+
+
+# ---- mind1: the context layer Axon serves itself (`mcp__litellm__mind1_*`, codemode) ------------------------
+
+_MIND1_TOOLS = [f"mcp__litellm__mind1_{t}" for t in ag.CONTEXT_TOOLS]
+
+
+def test_mind1_is_the_default_context_on_axon_and_needs_no_config(tmp_path, monkeypatch):
+    _axon_home(tmp_path, monkeypatch, None)
+    a = ax.context_access(Cfg())  # no fleetlens in config.json at all
+    assert a["mode"] == "codemode" and a["source"] == "mind1" and a["spec"] is None
+    assert a["tools"] == list(ag.CONTEXT_TOOLS) and "mind1" in a["note"]
+    assert [ax.context_tool_name(a, t) for t in a["tools"]] == _MIND1_TOOLS
+
+
+def test_mind1_ignores_an_operator_fleetlens_entry_and_o1s_fleetlens(tmp_path, monkeypatch):
+    """No fallback: on mind1 neither O1's fleetlens nor the operator's own entry is used."""
+    _axon_home(tmp_path, monkeypatch, dict(_THEIRS))
+    a = ax.context_access(Cfg(**{"MCP": {"mcpServers": {"fleetlens": FLEETLENS}}}))
+    assert a["source"] == "mind1" and a["spec"] is None
+
+
+def test_an_unknown_context_layer_is_refused(tmp_path, monkeypatch):
+    _axon_home(tmp_path, monkeypatch, None)
+    a = ax.context_access(Cfg(**{"AGENT.AXON": {"CONTEXT": "fleetlenz"}}))
+    assert a["mode"] == "off" and "AGENT.AXON.CONTEXT" in a["note"]
+    assert ax.context_health(Cfg(**{"AGENT.AXON": {"CONTEXT": "fleetlenz"}}))[0] is False
+
+
+def test_a_mind1_agent_gets_codemode_and_the_mind1_tools_and_no_fleetlens(tmp_path, monkeypatch):
+    _axon_home(tmp_path, monkeypatch, None)
+    exe = _fake(tmp_path, monkeypatch)
+    run = tmp_path / "run"
+    run.mkdir()
+    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe)},
+                 "MCP": {"mcpServers": {"fleetlens": FLEETLENS}}})  # configured, but mind1 wins
+    res = ag.run(_spec(), "the prompt", run, cfg, stage="scope", step="run")
+    assert res.ok, res.error
+    dumped = json.loads((tmp_path / "argv.json").read_text())
+    tools = dumped["argv"][dumped["argv"].index("--tools") + 1].split(",")
+    assert [t for t in tools if t.startswith("mcp__")] == _MIND1_TOOLS
+    assert "codemode" in tools and "bash" not in tools
+    policy = json.loads(dumped["env"]["HARNESS_POLICY_JSON"])
+    assert policy["granted_tools"] == [*_MIND1_TOOLS, "codemode"]
+    assert dumped["prompt"].startswith("the prompt") and "tools.mcp__litellm__mind1_<tool>" in dumped["prompt"]
+    body = json.loads(Path(dumped["env"]["RFC_TOOLS_CONFIG"]).read_text())
+    assert body["mcp"] == {}  # O1 registers nothing: Axon serves mind1 itself
+
+
+def test_a_mind1_agent_without_context_gets_nothing(tmp_path, monkeypatch):
+    _axon_home(tmp_path, monkeypatch, None)
+    exe = _fake(tmp_path, monkeypatch)
+    run = tmp_path / "run"
+    run.mkdir()
+    cfg = Cfg(**{"AGENT.ENGINE": "axon", "AGENT.AXON": {"BIN": str(exe)}})
+    ag.run(_spec(use_context=False), "the prompt", run, cfg, stage="draft", step="run")
+    dumped = json.loads((tmp_path / "argv.json").read_text())
+    tools = dumped["argv"][dumped["argv"].index("--tools") + 1].split(",")
+    assert not any(t.startswith("mcp__") or t == "codemode" for t in tools)
+    assert dumped["prompt"] == "the prompt"
+
+
+def test_mind1_calls_count_as_context_lookups(tmp_path):
+    from rfc_agent import run_metrics
+    from rfc_agent.mcp_tools import context_tool
+    from rfc_agent.scope import context
+
+    assert context_tool("mcp__litellm__mind1_get_callers") == "get_callers"
+    assert context_tool("mcp__fleetlens__get_callers") == "get_callers"
+    assert context_tool("mcp__litellm__other") is None and context_tool("codemode") is None
+    calls = {"1": {"name": "codemode", "output": "x", "is_error": False},
+             "2": {"name": "mcp__litellm__mind1_get_service_graph", "output": "g", "is_error": False},
+             "3": {"name": "mcp__litellm__mind1_find_symbol", "output": "e", "is_error": True}}
+    assert context.successful_lookups(calls) == 1
+    stream = tmp_path / "s.stream.jsonl"
+    stream.write_text(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "a", "name": "mcp__litellm__mind1_get_callers", "input": {}},
+        {"type": "tool_use", "id": "b", "name": "codemode", "input": {}}]}}) + "\n")
+    assert run_metrics.scan_stream(stream)["context_calls"] == 1
+
+
+def _probe_events(*events) -> str:
+    return "\n".join(json.dumps(e) for e in events) + "\n"
+
+
+_INFO = json.dumps({"status": "ok", "indexed_at": "2026-11-27 08:13:59", "services": 199, "mind1_version": "0.3.1"})
+
+
+@pytest.mark.parametrize("stdout, ok, says", [
+    (_probe_events(
+        {"type": "tool_execution_start", "toolName": "codemode", "toolCallId": "c"},
+        {"type": "tool_execution_start", "toolName": ax.MIND1_PROBE_TOOL, "toolCallId": "c/1", "parentToolCallId": "c"},
+        {"type": "tool_execution_end", "toolName": ax.MIND1_PROBE_TOOL, "toolCallId": "c/1", "parentToolCallId": "c",
+         "isError": False, "result": {"content": [{"type": "text", "text": _INFO}]}},
+        {"type": "tool_execution_end", "toolName": "codemode", "toolCallId": "c", "isError": False,
+         "result": {"content": [{"type": "text", "text": "Script completed"}]}}),
+     True, "ok · mind1 0.3.1 · 199 services · index built 2026-11-27 08:13"),
+    (_probe_events(
+        {"type": "tool_execution_end", "toolName": "codemode", "toolCallId": "c", "isError": True,
+         "result": {"content": [{"type": "text", "text": "TypeError: tools.mcp__litellm__mind1_get_index_info "
+                                                         "is not a function"}]}}),
+     False, "Axon's sessions have no mind1 tools"),
+    (_probe_events(
+        {"type": "tool_execution_start", "toolName": ax.MIND1_PROBE_TOOL, "toolCallId": "c/1", "parentToolCallId": "c"},
+        {"type": "tool_execution_end", "toolName": ax.MIND1_PROBE_TOOL, "toolCallId": "c/1", "parentToolCallId": "c",
+         "isError": True, "result": {"content": [{"type": "text", "text": "upstream 502"}]}}),
+     False, "mind1 get_index_info failed: upstream 502"),
+    ("", False, "never called its tool"),
+])
+def test_the_mind1_probe_reads_the_session(stdout, ok, says):
+    got_ok, why = ax._mind1_probe_verdict(stdout, "", 0)
+    assert got_ok is ok and says in why
+
+
+def test_the_mind1_probe_runs_a_hermetic_session_with_only_the_probe_tool(monkeypatch):
+    import subprocess
+
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen.update(argv=argv, **kw)
+        return subprocess.CompletedProcess(argv, 0, _probe_events(
+            {"type": "tool_execution_start", "toolName": ax.MIND1_PROBE_TOOL, "toolCallId": "1",
+             "parentToolCallId": "c"},
+            {"type": "tool_execution_end", "toolName": ax.MIND1_PROBE_TOOL, "toolCallId": "1",
+             "parentToolCallId": "c", "isError": False,
+             "result": {"content": [{"type": "text", "text": _INFO}]}}), "")
+
+    ok, why = ax.mind1_probe(Cfg(**{"AGENT.AXON": {"BIN": "axon-x"}}), run=fake_run)
+    assert ok, why
+    argv = seen["argv"]
+    assert argv[:2] == ["axon-x", "pi"] and "--no-context-files" in argv and "--no-skills" in argv
+    assert argv[argv.index("--tools") + 1] == f"codemode,{ax.MIND1_PROBE_TOOL}"
+    assert ax.MIND1_PROBE_TOOL in seen["input"] and not Path(seen["cwd"]).exists()  # its temp dir is gone
+
+
+def test_context_health_on_mind1_uses_the_probe(tmp_path, monkeypatch):
+    _axon_home(tmp_path, monkeypatch, None)
+    ok, why = ax.context_health(Cfg(), probe=lambda cfg: (True, "ok · mind1 0.3.1"))
+    assert ok and why.startswith("ok · mind1 0.3.1 · agent access: mind1 through codemode")
+    ok, why = ax.context_health(Cfg(), probe=lambda cfg: (False, "Axon's sessions have no mind1 tools"))
+    assert not ok and why == "Axon's sessions have no mind1 tools"

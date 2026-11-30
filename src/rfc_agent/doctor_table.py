@@ -90,12 +90,20 @@ def _models_row(cfg, s: dict) -> Row:
     return Row("Gateway models", PASS, f"{len(wanted)} mapped models are on the gateway")
 
 
-def _fleetlens_row(cfg) -> Row:
-    from .scope.context import health, spec_of
+def _context_row(cfg, s: dict) -> Row:
+    """The layer AGENT.AXON.CONTEXT picks (mind1 by default), checked as `doctor()` checks it: mind1 through one
+    short Axon session, fleetlens through the server the agents will really use (D-26, D-27)."""
+    from . import axon_agent as ax
 
-    ok, why = health(spec_of(cfg))
-    return Row("Context layer (fleetlens)", PASS if ok else FAIL, "answers" if ok else str(why),
-               "" if ok else "check the VPN and MCP.mcpServers.fleetlens in the config (CONFIG.md)")
+    layer = s["context"]
+    ok, why = ax.context_health(cfg, strict=True)
+    if ok:
+        return Row(f"Context layer ({layer})", PASS, str(why))
+    fix = ("run `axon doctor`, check the gateway, or set AGENT.AXON.CONTEXT to fleetlens (CONFIG.md)"
+           if layer == "mind1" else
+           "set AGENT.AXON.CONTEXT to mind1 or fleetlens (CONFIG.md)" if layer not in ax.CONTEXT_LAYERS else
+           "check the VPN and MCP.mcpServers.fleetlens in the config (CONFIG.md)")
+    return Row(f"Context layer ({layer})", FAIL, str(why), fix)
 
 
 def _atlassian_rows(cfg, s: dict, needed: bool) -> list[Row]:
@@ -214,7 +222,7 @@ def checks(cfg, *, atlassian: bool = True) -> list[Row]:
     rows = _axon_rows(cfg, s)
     if rows[0].status == FAIL:  # no Axon: the model, gateway and server checks cannot run
         return rows
-    rows += [_node_row(), _models_row(cfg, s), _fleetlens_row(cfg)]
+    rows += [_node_row(), _models_row(cfg, s), _context_row(cfg, s)]
     rows += _atlassian_rows(cfg, s, atlassian)
     rows += _config_rows(cfg, atlassian)
     rows += [_langfuse_row(cfg)]

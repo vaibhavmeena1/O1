@@ -19,7 +19,10 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-CONTEXT_SERVER = "fleetlens"  # the context layer; its tools reach agents as mcp__fleetlens__*
+from .mcp_tools import context_tool
+
+CONTEXT_SERVER = "fleetlens"  # the context layer; its tools reach agents as mcp__fleetlens__* (or, on Axon,
+# as mcp__litellm__mind1_*: mcp_tools.context_tool knows both names)
 _TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 _CHARS_PER_TOKEN = 4  # rough English/markdown estimate; the field name says "est"
 _EMPTY_RESULTS = {"", "[]", "{}", "null", "none"}
@@ -58,7 +61,6 @@ def scan_stream(path: Path) -> dict:
         "rate_limit_rejections": 0,
     }
     names: dict[str, str] = {}  # tool_use id -> tool name
-    prefix = f"mcp__{CONTEXT_SERVER}__"
     with contextlib.suppress(OSError), path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
@@ -85,7 +87,7 @@ def scan_stream(path: Path) -> dict:
                         ),
                     )
                 for b in msg.get("content") or []:
-                    if isinstance(b, dict) and b.get("type") == "tool_use" and str(b.get("name")).startswith(prefix):
+                    if isinstance(b, dict) and b.get("type") == "tool_use" and context_tool(b.get("name")):
                         out["context_calls"] += 1
                         names[str(b.get("id"))] = str(b.get("name"))
             elif kind == "user":

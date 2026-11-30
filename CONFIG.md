@@ -61,6 +61,7 @@ All optional. The pipeline runs on Claude Code by default; Axon is opt-in, per r
 | `AGENT.AXON.MODELS` | Maps the stages' Claude models to gateway models, by tier or exact id. `python -m rfc_agent.axon_agent models` prints the mapping |
 | `AGENT.AXON.THRESHOLD_COMPACTION` | Allow Axon's early compaction (default `false`: it summarises evidence away) |
 | `AGENT.AXON.RECONNECTS` | Resumes after a lost gateway connection (default 2) |
+| `AGENT.AXON.CONTEXT` | The context layer the Axon agents use: `mind1` (default), which Axon serves in every session as `mcp__litellm__mind1_*` (no URL or token here), or `fleetlens` (`MCP.mcpServers.fleetlens`, as on Claude) |
 | `SCOPE.DISCOVERY_MODEL` | The model of the agent that finds the repos a PRD touches (default `claude-opus-5-5`) |
 
 Precedence for the engine: `--stage-engine` > `--engine` > `AGENT.STAGE_ENGINES` > `AGENT.ENGINE` > `claude-code`.

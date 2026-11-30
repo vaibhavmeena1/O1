@@ -265,8 +265,11 @@ The fleetlens token is a secret. **User:** open `CFG` for them and ask them to s
 `MCP.mcpServers.fleetlens.headers` to `{"Authorization": "Bearer <token from the vault>"}`. It is verified in
 Step 11 (`/rfc doctor`, VPN on). Every field is described in [CONFIG.md](CONFIG.md).
 
-If the user has also added fleetlens to Axon themselves (`axon pi mcp list` shows `fleetlens`), leave it: their
-entry is used on Axon, with `direct` or `codemode` exposure, and `/rfc doctor` checks that one and says which.
+On Axon the agents use **mind1** (fleetlens's new name), which Axon itself serves in every session: nothing to
+add or sign in to, and no token. Without the fleetlens URL and token, an Axon run only loses the "index built …"
+note in Investigate; the Claude engine still needs them. `AGENT.AXON.CONTEXT: "fleetlens"` switches the Axon agents
+back to fleetlens; then, if the user also added fleetlens to Axon themselves (`axon pi mcp list` shows
+`fleetlens`), leave it: their entry is used, with `direct` or `codemode` exposure, and `/rfc doctor` says which.
 
 ### Step 7 — Atlassian (RFCs) — CRITICAL for Confluence and Jira PRDs
 
@@ -382,8 +385,8 @@ the user.
 **Check:**
 
 - RFCs: `uv run --project ~/.axon/pi/git/github.com/tata1mg/O1 python -m rfc_agent.axon_agent doctor` ends
-  `axon: READY`. It checks the Axon sign-in, the managed Pi version, the gateway models, fleetlens (VPN on) and the
-  Atlassian sign-in; each problem is one `FAIL` line with its fix. (`/rfc doctor` in the session runs the same.)
+  `axon: READY`. It checks the Axon sign-in, the managed Pi version, the gateway models, the context layer (mind1, through
+  one short Axon session) and the Atlassian sign-in; each problem is one `FAIL` line with its fix. (`/rfc doctor` in the session runs the same.)
 - Testing: the Step 9 check, without `--json`, ends with a line starting `TESTING READY`. Anything left in
   `to_set_up` or `errors` at the end is what BLOCKED names.
 

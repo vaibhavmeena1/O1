@@ -79,3 +79,16 @@ def test_langfuse_and_folders(monkeypatch, tmp_path):
     rows = dt._folder_rows(cfg2)
     assert rows[0].status == PASS and "1 checkout" in rows[0].detail
     assert rows[1].status == WARN and "outside REPOS_ROOT" in rows[1].fix  # runs inside the repos folder
+
+
+def test_the_context_row_names_the_layer_in_use_and_its_own_fix(monkeypatch):
+    from rfc_agent import axon_agent as ax
+
+    monkeypatch.setattr(ax, "context_health", lambda cfg, **kw: (True, "ok · mind1 0.3.1 · 199 services"))
+    row = dt._context_row({}, {"context": "mind1"})
+    assert (row.check, row.status, row.detail) == ("Context layer (mind1)", PASS, "ok · mind1 0.3.1 · 199 services")
+    monkeypatch.setattr(ax, "context_health", lambda cfg, **kw: (False, "the mind1 probe session never called its tool"))
+    row = dt._context_row({}, {"context": "mind1"})
+    assert row.status == FAIL and "AGENT.AXON.CONTEXT to fleetlens" in row.fix and "VPN" not in row.fix
+    row = dt._context_row({}, {"context": "fleetlens"})
+    assert row.check == "Context layer (fleetlens)" and "MCP.mcpServers.fleetlens" in row.fix

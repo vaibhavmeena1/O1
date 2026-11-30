@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from .. import observe
-from ..mcp_tools import READONLY_TOOLS
+from ..mcp_tools import READONLY_TOOLS, context_tool
 from ..services_map import load_map, repo_for_service
 from .repos import is_valid_repo_name
 
@@ -272,11 +272,11 @@ def discover(prd_text: str, cfg, spec: dict | None, log_dir: Path | None = None)
 
 
 def successful_lookups(calls: dict) -> int:
-    """Context-layer calls that came back without an error. On Axon a call made from a codemode script
-    is in the stream as its own tool_use/tool_result pair (PiToClaude), so it counts the same as a direct one."""
-    prefix = f"mcp__{SERVER}__"
+    """Context-layer calls (fleetlens or mind1) that came back without an error. On Axon a call made from a
+    codemode script is in the stream as its own tool_use/tool_result pair (PiToClaude), so it counts the same
+    as a direct one."""
     return sum(1 for c in calls.values()
-               if str(c.get("name") or "").startswith(prefix) and "output" in c and not c.get("is_error"))
+               if context_tool(c.get("name")) and "output" in c and not c.get("is_error"))
 
 
 def _has_context(cfg, spec: dict | None) -> bool:

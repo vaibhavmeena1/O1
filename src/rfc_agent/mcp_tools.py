@@ -136,6 +136,21 @@ READONLY_TOOLS: dict[str, tuple[str, ...]] = {
 }
 
 
+#: The context layer reaches agents under two names: fleetlens (config MCP.mcpServers.fleetlens, tools
+#: `mcp__fleetlens__<tool>`) and mind1, its new name: the same tools, which Axon serves in every session
+#: through its gateway's `litellm` MCP server as `mcp__litellm__mind1_<tool>` (codemode).
+CONTEXT_TOOL_PREFIXES: tuple[str, ...] = ("mcp__fleetlens__", "mcp__litellm__mind1_")
+
+
+def context_tool(name) -> str | None:
+    """`mcp__fleetlens__get_callers` or `mcp__litellm__mind1_get_callers` -> `get_callers`; anything else None."""
+    name = str(name or "")
+    for prefix in CONTEXT_TOOL_PREFIXES:
+        if name.startswith(prefix) and len(name) > len(prefix):
+            return name[len(prefix):]
+    return None
+
+
 # The same service reachable under user-scope names (Stage.inherit_user_mcp): the claude.ai Atlassian
 # connector and the official figma plugin expose the SAME tool names under these prefixes. Grants are
 # still per-tool — an alias never widens WHICH tools are callable, only which server name serves them.
