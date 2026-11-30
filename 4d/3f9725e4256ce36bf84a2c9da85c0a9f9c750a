@@ -1,0 +1,52 @@
+src/rfc_agent/axon_agent.py
+  s_b9dc082da4726a::t_8bd73ff010bf5f 326-327
+  s_b9dc082da4726a::t_0cc030c8ac976e 678-679,711
+  s_b9dc082da4726a::t_96032e56c04cbb 15-18,140-141,150,317-325,328-343,395,397-398,404,412-419,450,456-457,463-465,676-677,680,682,684-687,690,712,885
+  s_b9dc082da4726a::t_426f3a93f118c7 473-560
+AXON_INSTALL.md
+  s_b9dc082da4726a::t_06ca4bd9844229 268-272,388-389
+src/rfc_agent/scope/context.py
+  s_b9dc082da4726a::t_2891fceb70afde 27,275-277,279
+src/rfc_agent/mcp_tools.py
+  s_b9dc082da4726a::t_13567df8426881 139-153
+docs/harness/ENGINES.md
+  s_9c4ca80e5bdaac::t_2b41975d8e6d24 288
+src/rfc_agent/run_metrics.py
+  s_b9dc082da4726a::t_2891fceb70afde 22-25,90
+tests/rfc/test_axon_agent.py
+  s_b9dc082da4726a::t_0e0c7675ade19d 687-828
+  s_9c4ca80e5bdaac::t_ec104a9a53ba2c 290,512-513,521,584,601,632,647
+src/rfc_agent/doctor_table.py
+  s_9c4ca80e5bdaac::t_93e2e2cb820046 93-96,98-106,225
+decisions.md
+  s_b9dc082da4726a::t_06ca4bd9844229 368-373,375-396
+  s_9c4ca80e5bdaac::t_2b41975d8e6d24 367,374
+tests/rfc/test_doctor_table.py
+  s_9c4ca80e5bdaac::t_111cf626684302 82-94
+CONFIG.md
+  s_b9dc082da4726a::t_06ca4bd9844229 64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4d3f9725e4256ce36bf84a2c9da85c0a9f9c750a",
+  "prompts": {},
+  "sessions": {
+    "s_9c4ca80e5bdaac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0c589d15-242c-4386-9dbc-11885430603a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    },
+    "s_b9dc082da4726a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "30d63484-43d8-4ece-aa4a-21d90769a90f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": null
+    }
+  }
+}
